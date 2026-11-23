@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Universal Apps — Offline Desktop & Web Utilities</title>
-  <meta name="description" content="A fast, private, offline-first collection of 80 essential tools for calculations, conversions, developer utilities, graphic design, and PDF processing.">
+  <meta name="description" content="A fast, private, offline-first collection of 85 essential tools for calculations, conversions, developer utilities, graphic design, and PDF processing.">
   <link rel="icon" type="image/png" href="icon.png">
   
   <!-- Inter Font -->
@@ -58,7 +58,7 @@
 
       <nav class="hidden md:flex items-center gap-6 text-sm font-semibold text-slate-600">
         <a href="#features" class="hover:text-blue-600 transition-colors">Features</a>
-        <a href="#tools" class="hover:text-blue-600 transition-colors">Tools (80)</a>
+        <a href="#tools" class="hover:text-blue-600 transition-colors">Tools (85)</a>
         <a href="#downloads" class="hover:text-blue-600 transition-colors">Downloads</a>
         <a href="#faq" class="hover:text-blue-600 transition-colors">FAQ</a>
       </nav>
@@ -88,7 +88,7 @@
 
       <!-- Subheadline -->
       <p class="text-lg sm:text-xl text-slate-600 font-medium max-w-2xl mx-auto leading-relaxed">
-        80 verified calculators, converters, developer tools, graphic design utilities, and PDF studio tools. Runs directly on your device with zero tracking, no accounts, and no subscriptions.
+        85 verified calculators, converters, developer tools, graphic design utilities, and PDF studio tools. Runs directly on your device with zero tracking, no accounts, and no subscriptions.
       </p>
 
       <!-- Primary Action Buttons -->
@@ -279,12 +279,12 @@
     </div>
   </section>
 
-  <!-- Complete 80 Tools Directory -->
+  <!-- Complete 85 Tools Directory -->
   <section id="tools" class="py-16 px-4 sm:px-6 max-w-6xl mx-auto">
     <div class="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
       <div>
         <h2 class="text-xs font-black uppercase tracking-wider text-blue-600 mb-1">Catalog</h2>
-        <p class="text-2xl sm:text-3xl font-extrabold text-slate-900">80 Verified Tools Included</p>
+        <p class="text-2xl sm:text-3xl font-extrabold text-slate-900">85 Verified Tools Included</p>
         <p class="text-sm text-slate-600 mt-1">Filter or search through all available utilities.</p>
       </div>
 
@@ -301,12 +301,12 @@
 
     <!-- Category Filters -->
     <div class="flex flex-wrap gap-2 mb-8" id="category-filters">
-      <button data-cat="all" class="cat-btn px-4 py-2 rounded-xl text-xs font-bold bg-blue-600 text-white shadow-sm transition-all">All (80)</button>
-      <button data-cat="finance" class="cat-btn px-4 py-2 rounded-xl text-xs font-bold bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 transition-all">Finance (19)</button>
-      <button data-cat="math" class="cat-btn px-4 py-2 rounded-xl text-xs font-bold bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 transition-all">Math (13)</button>
+      <button data-cat="all" class="cat-btn px-4 py-2 rounded-xl text-xs font-bold bg-blue-600 text-white shadow-sm transition-all">All (85)</button>
+      <button data-cat="finance" class="cat-btn px-4 py-2 rounded-xl text-xs font-bold bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 transition-all">Finance (20)</button>
+      <button data-cat="math" class="cat-btn px-4 py-2 rounded-xl text-xs font-bold bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 transition-all">Math (14)</button>
       <button data-cat="dev" class="cat-btn px-4 py-2 rounded-xl text-xs font-bold bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 transition-all">Developer (19)</button>
       <button data-cat="pdf" class="cat-btn px-4 py-2 rounded-xl text-xs font-bold bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 transition-all">PDF Studio (12)</button>
-      <button data-cat="utility" class="cat-btn px-4 py-2 rounded-xl text-xs font-bold bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 transition-all">Utility & Design (17)</button>
+      <button data-cat="utility" class="cat-btn px-4 py-2 rounded-xl text-xs font-bold bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 transition-all">Utility & Design (20)</button>
     </div>
 
     <!-- Tool Grid -->
@@ -374,7 +374,7 @@
 
   <!-- Application Script -->
   <script>
-    // 75 Verified Tools Catalog
+    // 85 Verified Tools Catalog
     const TOOLS = [
       // Finance (20)
       { name: "EMI Calculator", cat: "finance", desc: "Calculate loan EMIs, interest breakdowns, and amortization." },
@@ -432,6 +432,8 @@
       { name: "Steganography", cat: "dev", desc: "Hide secret text messages inside PNG image pixels." },
       { name: "Deep File Stego", cat: "dev", desc: "Pack zip or executable files into image carrier files." },
       { name: "Text & Code Diff", cat: "dev", desc: "Compare two text or code files line-by-line with unified or split diff." },
+      { name: "Cron Expression Studio", cat: "dev", desc: "Natural English crontab translator, visual builder, and schedule forecaster." },
+      { name: "cURL to Code Converter", cat: "dev", desc: "Convert cURL terminal commands into JavaScript Fetch, Axios, and Python." },
 
       // PDF Studio (12)
       { name: "PDF Merger Pro", cat: "pdf", desc: "Combine multiple PDFs with smart A4 page standardization." },
@@ -461,7 +463,13 @@
       { name: "BMI Calculator", cat: "utility", desc: "Body Mass Index classification and healthy weight ranges." },
       { name: "BMR & TDEE", cat: "utility", desc: "Basal Metabolic Rate and daily caloric maintenance needs." },
       { name: "Body Fat Calculator", cat: "utility", desc: "US Navy body circumference fat percentage calculator." },
-      { name: "Marks & GPA Calculator", cat: "utility", desc: "Weighted grade point averages and percentage conversions." }
+      { name: "Marks & GPA Calculator", cat: "utility", desc: "Weighted grade point averages and percentage conversions." },
+      { name: "CSS Effects Studio", cat: "utility", desc: "Design box shadows, frosted glassmorphism, and soft neumorphic UI styles." },
+      { name: "App & Web Icon Studio", cat: "utility", desc: "Android Studio adaptive mipmaps, themed icons, and web favicon package." },
+      { name: "SVG Optimizer & Corel Profiler", cat: "utility", desc: "Clean bloated Figma, Illustrator & CorelDRAW SVGs with live visual diff." },
+      { name: "CMYK & Rich Black Verifier", cat: "utility", desc: "Total Ink Coverage (TIC) calculator & press separation for CorelDRAW." },
+      { name: "Vector Barcode & QR Studio", cat: "utility", desc: "Clean vector SVG barcodes (Code 128, EAN-13, QR) ready for CorelDRAW." },
+      { name: "Paper Sheet & Cut Planner", cat: "utility", desc: "Optimize guillotine cutting for 20×30 inch sheets, bill books, and offset printing." }
     ];
 
     // Render Tools

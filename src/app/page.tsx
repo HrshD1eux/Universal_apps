@@ -106,6 +106,7 @@ const TOOLS_DATA = [
   { id: 'app-icon-studio', titleKey: 'appIconStudioTitle', descKey: 'appIconStudioDesc', href: '/app-icon-studio', icon: Smartphone, category: 'design', color: 'emerald' },
   { id: 'svg-optimizer', titleKey: 'svgOptimizerTitle', descKey: 'svgOptimizerDesc', href: '/svg-optimizer', icon: FileCode, category: 'design', color: 'purple' },
   { id: 'cmyk-verifier', titleKey: 'cmykVerifierTitle', descKey: 'cmykVerifierDesc', href: '/cmyk-verifier', icon: Printer, category: 'design', color: 'slate' },
+  { id: 'paper-cut-planner', titleKey: 'paperCutPlannerTitle', descKey: 'paperCutPlannerDesc', href: '/paper-cut-planner', icon: Scissors, category: 'design', color: 'amber' },
   { id: 'vector-barcode', titleKey: 'vectorBarcodeTitle', descKey: 'vectorBarcodeDesc', href: '/vector-barcode', icon: Barcode, category: 'design', color: 'blue' },
   { id: 'color-names', titleKey: 'colorNamesTitle', descKey: 'colorNamesDesc', href: '/color-names', icon: Palette, category: 'design', color: 'blue' },
   { id: 'number-theory', titleKey: 'numberTheoryTitle', descKey: 'numberTheoryDesc', href: '/number-theory-lab', icon: Binary, category: 'math', color: 'blue' },
