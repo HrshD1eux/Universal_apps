@@ -1,5 +1,7 @@
 import { GIFEncoder, quantize, applyPalette } from 'gifenc';
 
+export type QualityPreset = 'high' | 'original' | 'compact';
+
 export interface SvgDimensions {
   width: number;
   height: number;
@@ -9,6 +11,7 @@ export interface SvgDimensions {
 }
 
 export interface GifConversionOptions {
+  quality?: QualityPreset;
   width?: number;
   height?: number;
   fps?: number;
@@ -155,13 +158,13 @@ export function detectSvgAnimations(svgString: string): {
 
 /**
  * Normalizes an SVG string so that it has explicit width, height, and xmlns.
- * Safe for both browser and SSR / Node.js build environments.
+ * Guarantees that browser Image rasterizer has non-zero natural dimensions.
  */
 export function normalizeSvgString(
   svgString: string,
   targetWidth: number,
   targetHeight: number,
-  timeOffset?: number // in seconds, for CSS animation stepping
+  timeOffset?: number
 ): string {
   if (typeof window === 'undefined' || typeof DOMParser === 'undefined') {
     return svgString;
@@ -180,15 +183,16 @@ export function normalizeSvgString(
 
     const existingViewBox = svgEl.getAttribute('viewBox');
     if (!existingViewBox) {
-      const w = parseFloat(svgEl.getAttribute('width') || '0') || targetWidth;
-      const h = parseFloat(svgEl.getAttribute('height') || '0') || targetHeight;
-      svgEl.setAttribute('viewBox', `0 0 ${w} ${h}`);
+      const rawW = parseFloat(svgEl.getAttribute('width') || '0') || targetWidth;
+      const rawH = parseFloat(svgEl.getAttribute('height') || '0') || targetHeight;
+      svgEl.setAttribute('viewBox', `0 0 ${rawW} ${rawH}`);
     }
 
+    // Force positive explicit dimensions for browser Image rasterization
     svgEl.setAttribute('width', `${targetWidth}`);
     svgEl.setAttribute('height', `${targetHeight}`);
 
-    // If timeOffset is provided for CSS animation stepping, inject paused animation-delay style
+    // If CSS animation time offset is requested, inject negative animation-delay to pause at timestamp
     if (timeOffset !== undefined && timeOffset >= 0) {
       const styleEl = doc.createElementNS('http://www.w3.org/2000/svg', 'style');
       styleEl.textContent = `
@@ -207,34 +211,58 @@ export function normalizeSvgString(
 }
 
 /**
- * Loads SVG string into an HTMLImageElement safely.
+ * Safely converts an SVG string into an HTMLImageElement using a Base64 Data URI.
+ * Guarantees zero blob-revocation race conditions and full vector rasterization.
  */
 function loadSvgImage(svgString: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
-    const blob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
+    img.crossOrigin = 'anonymous';
 
-    img.onload = () => {
-      URL.revokeObjectURL(url);
+    let safeSvg = svgString;
+    if (!safeSvg.includes('xmlns=')) {
+      safeSvg = safeSvg.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
+    }
+
+    // Safe UTF-8 Base64 conversion
+    let dataUri: string;
+    try {
+      const base64 = btoa(unescape(encodeURIComponent(safeSvg)));
+      dataUri = `data:image/svg+xml;base64,${base64}`;
+    } catch {
+      dataUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(safeSvg)}`;
+    }
+
+    img.onload = async () => {
+      try {
+        if ('decode' in img) {
+          await img.decode();
+        }
+      } catch {
+        // decode fallback
+      }
       resolve(img);
     };
 
     img.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error('Failed to load SVG into browser image element.'));
+      // Fallback with URI component
+      const fallback = new Image();
+      fallback.crossOrigin = 'anonymous';
+      fallback.onload = () => resolve(fallback);
+      fallback.onerror = () => reject(new Error('Failed to rasterize SVG markup onto canvas.'));
+      fallback.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(safeSvg)}`;
     };
 
-    img.src = url;
+    img.src = dataUri;
   });
 }
 
 /**
- * Main conversion function: converts SVG (or frame sequence) into an optimized GIF,
- * faithfully preserving the SVG's own intrinsic animations without artificial presets.
+ * Main conversion function: converts SVG (or frame sequence) into an ultra high-quality GIF,
+ * faithfully preserving the SVG's own intrinsic animations without empty frames.
  */
 export async function convertSvgToGif(
-  svgInputs: string[], // single SVG or sequence of SVG strings
+  svgInputs: string[],
   options: GifConversionOptions = {},
   onProgress?: (progress: FrameProgress) => void
 ): Promise<ConversionResult> {
@@ -245,30 +273,43 @@ export async function convertSvgToGif(
   const isSequence = svgInputs.length > 1;
   const isAnimated = isSequence || anim.hasAnimation;
 
-  // Determine width & height: keep natural dimensions, clamp between 64 and 512 for optimal performance
-  let targetWidth = options.width || dims.width;
-  let targetHeight = options.height || dims.height;
+  // Quality Preset: 'high' (Default) = 2x Retina Scale, 24 FPS, 256 Colors
+  const quality = options.quality || 'high';
+  let scale = 2; // Default Highest Quality
+  let fps = 24;
+  let maxColors = 256;
 
-  if (!options.width && !options.height) {
-    const maxDim = 400;
-    if (targetWidth > maxDim || targetHeight > maxDim) {
-      if (dims.aspectRatio >= 1) {
-        targetWidth = maxDim;
-        targetHeight = Math.round(maxDim / dims.aspectRatio);
-      } else {
-        targetHeight = maxDim;
-        targetWidth = Math.round(maxDim * dims.aspectRatio);
-      }
+  if (quality === 'original') {
+    scale = 1;
+    fps = 20;
+    maxColors = 256;
+  } else if (quality === 'compact') {
+    scale = 0.75;
+    fps = 15;
+    maxColors = 128;
+  }
+
+  // Compute final dimensions
+  let targetWidth = Math.round(dims.width * scale);
+  let targetHeight = Math.round(dims.height * scale);
+
+  // Clamp maximum dimension to 1200px to maintain crisp quality while staying well within memory bounds
+  const maxAllowed = 1200;
+  if (targetWidth > maxAllowed || targetHeight > maxAllowed) {
+    if (targetWidth >= targetHeight) {
+      targetHeight = Math.round((maxAllowed / targetWidth) * targetHeight);
+      targetWidth = maxAllowed;
+    } else {
+      targetWidth = Math.round((maxAllowed / targetHeight) * targetWidth);
+      targetHeight = maxAllowed;
     }
   }
 
-  targetWidth = Math.max(16, Math.min(1024, targetWidth));
-  targetHeight = Math.max(16, Math.min(1024, targetHeight));
+  targetWidth = Math.max(32, targetWidth);
+  targetHeight = Math.max(32, targetHeight);
 
-  const fps = options.fps || (isAnimated ? 20 : 1);
   const duration = options.duration || (isAnimated ? anim.detectedDuration : 0.1);
   const backgroundColor = options.backgroundColor || 'transparent';
-  const maxColors = options.maxColors || 256;
   const isTransparent = !backgroundColor || backgroundColor === 'transparent';
 
   const totalFrames = isSequence
@@ -286,135 +327,96 @@ export async function convertSvgToGif(
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) throw new Error('Could not obtain Canvas 2D context.');
 
-  // Setup DOM container if SMIL stepping is needed
-  let smilContainer: HTMLDivElement | null = null;
-  let smilSvgEl: SVGSVGElement | null = null;
+  for (let f = 0; f < totalFrames; f++) {
+    const progressRatio = totalFrames > 1 ? f / totalFrames : 0;
+    const currentTime = progressRatio * duration;
 
-  if (anim.hasSmil && !isSequence) {
-    smilContainer = document.createElement('div');
-    smilContainer.style.position = 'fixed';
-    smilContainer.style.left = '-9999px';
-    smilContainer.style.top = '-9999px';
-    smilContainer.style.width = `${targetWidth}px`;
-    smilContainer.style.height = `${targetHeight}px`;
-    smilContainer.style.visibility = 'hidden';
-    smilContainer.innerHTML = normalizeSvgString(firstSvg, targetWidth, targetHeight);
-    document.body.appendChild(smilContainer);
-    smilSvgEl = smilContainer.querySelector('svg');
-    if (smilSvgEl && typeof smilSvgEl.pauseAnimations === 'function') {
-      smilSvgEl.pauseAnimations();
-    }
-  }
-
-  try {
-    for (let f = 0; f < totalFrames; f++) {
-      const progressRatio = totalFrames > 1 ? f / totalFrames : 0;
-      const currentTime = progressRatio * duration;
-
-      onProgress?.({
-        currentFrame: f + 1,
-        totalFrames,
-        stage: 'rendering',
-        percent: Math.round(((f + 0.3) / totalFrames) * 100)
-      });
-
-      // Clear or fill background
-      ctx.save();
-      if (isTransparent) {
-        ctx.clearRect(0, 0, targetWidth, targetHeight);
-      } else {
-        ctx.fillStyle = backgroundColor;
-        ctx.fillRect(0, 0, targetWidth, targetHeight);
-      }
-
-      // Render frame image
-      if (isSequence) {
-        // Multi-frame sequence
-        const frameSvg = normalizeSvgString(svgInputs[f], targetWidth, targetHeight);
-        const img = await loadSvgImage(frameSvg);
-        ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
-      } else if (anim.hasSmil && smilSvgEl) {
-        // SMIL animated SVG
-        if (typeof smilSvgEl.setCurrentTime === 'function') {
-          smilSvgEl.setCurrentTime(currentTime);
-        }
-        const frameSvgStr = new XMLSerializer().serializeToString(smilSvgEl);
-        const img = await loadSvgImage(frameSvgStr);
-        ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
-      } else if (anim.hasCssAnimation) {
-        // CSS animated SVG: stepped via negative animation-delay
-        const frameSvg = normalizeSvgString(firstSvg, targetWidth, targetHeight, currentTime);
-        const img = await loadSvgImage(frameSvg);
-        ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
-      } else {
-        // Static SVG
-        const frameSvg = normalizeSvgString(firstSvg, targetWidth, targetHeight);
-        const img = await loadSvgImage(frameSvg);
-        ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
-      }
-
-      ctx.restore();
-
-      // Extract pixel data & quantize
-      const imageData = ctx.getImageData(0, 0, targetWidth, targetHeight);
-      const rgba = imageData.data;
-
-      onProgress?.({
-        currentFrame: f + 1,
-        totalFrames,
-        stage: 'quantizing',
-        percent: Math.round(((f + 0.6) / totalFrames) * 100)
-      });
-
-      const format = isTransparent ? 'rgba4444' : 'rgb565';
-      const palette = quantize(rgba, maxColors, {
-        format,
-        clearAlpha: isTransparent,
-        clearAlphaThreshold: isTransparent ? 16 : 0
-      });
-
-      const index = applyPalette(rgba, palette, format);
-
-      let transparentIndex = -1;
-      if (isTransparent) {
-        transparentIndex = palette.findIndex((p) => p[3] < 128);
-      }
-
-      onProgress?.({
-        currentFrame: f + 1,
-        totalFrames,
-        stage: 'encoding',
-        percent: Math.round(((f + 1.0) / totalFrames) * 100)
-      });
-
-      encoder.writeFrame(index, targetWidth, targetHeight, {
-        palette,
-        delay: delayMs,
-        repeat: f === 0 ? 0 : undefined, // infinite loop for animated GIFs
-        transparent: transparentIndex !== -1,
-        transparentIndex: transparentIndex !== -1 ? transparentIndex : undefined,
-        dispose: isTransparent ? 2 : 1
-      });
-    }
-
-    encoder.finish();
-    const rawBytes = encoder.bytes();
-    const blob = new Blob([rawBytes.buffer as ArrayBuffer], { type: 'image/gif' });
-    const url = URL.createObjectURL(blob);
-
-    return {
-      blob,
-      url,
-      size: rawBytes.length,
-      width: targetWidth,
-      height: targetHeight,
+    onProgress?.({
+      currentFrame: f + 1,
       totalFrames,
-      duration: !isAnimated ? 0 : totalFrames * (delayMs / 1000),
-      isAnimated
-    };
-  } finally {
-    if (smilContainer && smilContainer.parentNode) {
-      smilContainer.parentNode.removeChild(smilContainer);
+      stage: 'rendering',
+      percent: Math.round(((f + 0.3) / totalFrames) * 100)
+    });
+
+    // 1. Clear or fill background
+    ctx.save();
+    if (isTransparent) {
+      ctx.clearRect(0, 0, targetWidth, targetHeight);
+    } else {
+      ctx.fillStyle = backgroundColor;
+      ctx.fillRect(0, 0, targetWidth, targetHeight);
     }
+
+    // 2. Prepare normalized frame SVG
+    let frameSvg: string;
+    if (isSequence) {
+      frameSvg = normalizeSvgString(svgInputs[f], targetWidth, targetHeight);
+    } else if (anim.hasCssAnimation || anim.hasSmil) {
+      frameSvg = normalizeSvgString(firstSvg, targetWidth, targetHeight, currentTime);
+    } else {
+      frameSvg = normalizeSvgString(firstSvg, targetWidth, targetHeight);
+    }
+
+    // 3. Render into canvas
+    const img = await loadSvgImage(frameSvg);
+    ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+    ctx.restore();
+
+    // 4. Extract pixel data & quantize
+    const imageData = ctx.getImageData(0, 0, targetWidth, targetHeight);
+    const rgba = imageData.data;
+
+    onProgress?.({
+      currentFrame: f + 1,
+      totalFrames,
+      stage: 'quantizing',
+      percent: Math.round(((f + 0.6) / totalFrames) * 100)
+    });
+
+    const format = isTransparent ? 'rgba4444' : 'rgb565';
+    const palette = quantize(rgba, maxColors, {
+      format,
+      clearAlpha: isTransparent,
+      clearAlphaThreshold: isTransparent ? 16 : 0
+    });
+
+    const index = applyPalette(rgba, palette, format);
+
+    let transparentIndex = -1;
+    if (isTransparent) {
+      transparentIndex = palette.findIndex((p) => p[3] < 128);
+    }
+
+    onProgress?.({
+      currentFrame: f + 1,
+      totalFrames,
+      stage: 'encoding',
+      percent: Math.round(((f + 1.0) / totalFrames) * 100)
+    });
+
+    encoder.writeFrame(index, targetWidth, targetHeight, {
+      palette,
+      delay: delayMs,
+      repeat: f === 0 ? 0 : undefined,
+      transparent: transparentIndex !== -1,
+      transparentIndex: transparentIndex !== -1 ? transparentIndex : undefined,
+      dispose: isTransparent ? 2 : 1
+    });
   }
+
+  encoder.finish();
+  const rawBytes = encoder.bytes();
+  const blob = new Blob([rawBytes.buffer as ArrayBuffer], { type: 'image/gif' });
+  const url = URL.createObjectURL(blob);
+
+  return {
+    blob,
+    url,
+    size: rawBytes.length,
+    width: targetWidth,
+    height: targetHeight,
+    totalFrames,
+    duration: !isAnimated ? 0 : totalFrames * (delayMs / 1000),
+    isAnimated
+  };
 }

@@ -7,14 +7,15 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { 
   FileImage, Upload, Download, Copy, Check, 
-  Sparkles, RefreshCw, Eye, ArrowLeft, Zap, Info
+  Sparkles, RefreshCw, Eye, ArrowLeft, Zap, Info, ShieldCheck
 } from 'lucide-react';
 import { notifyCompleted, notifyCopied, notifyDownloaded, notifyError } from '@/lib/notify';
 import { 
   parseSvgDimensions, 
   detectSvgAnimations, 
   convertSvgToGif, 
-  ConversionResult 
+  ConversionResult,
+  QualityPreset
 } from '@/lib/svg-to-gif-engine';
 
 export default function SvgToGifStudio() {
@@ -22,6 +23,7 @@ export default function SvgToGifStudio() {
   const [fileName, setFileName] = useState<string>('vector.svg');
   const [fileList, setFileList] = useState<{ name: string; content: string }[]>([]);
   const [inputMode, setInputMode] = useState<'upload' | 'paste'>('upload');
+  const [quality, setQuality] = useState<QualityPreset>('high'); // Default to Highest Possible Quality
   const [bgType, setBgType] = useState<'transparent' | 'white' | 'dark' | 'custom'>('transparent');
   const [customBgColor, setCustomBgColor] = useState<string>('#ffffff');
 
@@ -55,10 +57,10 @@ export default function SvgToGifStudio() {
     return customBgColor;
   }, [bgType, customBgColor]);
 
-  // Reset conversion when SVG or background changes
+  // Reset conversion when SVG, background, or quality changes
   useEffect(() => {
     setConversionResult(null);
-  }, [activeSvg, resolvedBgColor]);
+  }, [activeSvg, resolvedBgColor, quality]);
 
   // File Upload Handler (Single or Multi-frame sequence)
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -143,6 +145,7 @@ export default function SvgToGifStudio() {
       const result = await convertSvgToGif(
         svgInputs,
         {
+          quality,
           backgroundColor: resolvedBgColor
         },
         (p) => {
@@ -214,7 +217,7 @@ export default function SvgToGifStudio() {
                     Offline
                   </span>
                   <span className="text-[10px] font-black uppercase tracking-wider bg-emerald-400/20 text-emerald-200 px-2 py-0.5 rounded-full border border-emerald-400/30">
-                    GIF89a
+                    Highest Quality Default
                   </span>
                 </div>
                 <CardTitle className="text-3xl font-black tracking-tight">
@@ -253,7 +256,7 @@ export default function SvgToGifStudio() {
         <CardContent className="p-6 sm:p-8 space-y-6">
           {/* Main Grid: Upload & Settings (Left) vs Live Preview & Download (Right) */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-            {/* Left Column: Upload / Paste & Background Settings (5 Cols) */}
+            {/* Left Column: Upload / Paste & Options (5 Cols) */}
             <div className="lg:col-span-5 space-y-6">
               {/* Input Mode Selector */}
               <div className="flex items-center justify-between">
@@ -337,6 +340,56 @@ export default function SvgToGifStudio() {
                   />
                 </div>
               )}
+
+              {/* Quality Preset Selector (Default Highest Quality) */}
+              <div className="p-4 rounded-2xl bg-muted/30 border border-border space-y-3">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-purple-500" />
+                    Download Quality
+                  </label>
+                  <span className="text-[10px] font-mono text-purple-600 dark:text-purple-400 font-bold bg-purple-500/10 px-2 py-0.5 rounded-full">
+                    {quality === 'high' ? '2x Retina (256 Colors)' : quality === 'original' ? '1x Native (256 Colors)' : '0.75x Compact (128 Colors)'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setQuality('high')}
+                    className={`h-9 rounded-xl border text-xs font-semibold flex items-center justify-center transition-all ${
+                      quality === 'high'
+                        ? 'border-purple-500 bg-purple-500/10 text-purple-600 dark:text-purple-400 shadow-sm font-bold'
+                        : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    Highest (2x)
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setQuality('original')}
+                    className={`h-9 rounded-xl border text-xs font-semibold flex items-center justify-center transition-all ${
+                      quality === 'original'
+                        ? 'border-purple-500 bg-purple-500/10 text-purple-600 dark:text-purple-400 shadow-sm font-bold'
+                        : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    Original (1x)
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setQuality('compact')}
+                    className={`h-9 rounded-xl border text-xs font-semibold flex items-center justify-center transition-all ${
+                      quality === 'compact'
+                        ? 'border-purple-500 bg-purple-500/10 text-purple-600 dark:text-purple-400 shadow-sm font-bold'
+                        : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    Compact
+                  </button>
+                </div>
+              </div>
 
               {/* Background Color Option */}
               <div className="p-4 rounded-2xl bg-muted/30 border border-border space-y-3">
@@ -471,10 +524,10 @@ export default function SvgToGifStudio() {
                 ) : (
                   <div className="text-center space-y-2 p-6">
                     <FileImage className="w-12 h-12 text-muted-foreground mx-auto stroke-1" />
-                    <p className="text-xs font-bold text-foreground">
+                    <p className="text-sm font-bold text-foreground">
                       No SVG uploaded yet
                     </p>
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-xs text-muted-foreground">
                       Upload or paste an SVG file to see the live animation and convert to GIF
                     </p>
                   </div>
