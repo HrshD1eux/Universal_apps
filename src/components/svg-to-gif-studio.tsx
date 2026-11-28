@@ -147,7 +147,6 @@ export default function SvgToGifStudio() {
       const result = await convertSvgToGif(
         svgInputs,
         {
-          domElement: svgWrapperRef.current,
           quality,
           backgroundColor: resolvedBgColor
         },

@@ -40,8 +40,153 @@ export interface ConversionResult {
 }
 
 /**
+ * Solves cubic bezier y value given control points and time x.
+ */
+function solveCubicBezier(x1: number, y1: number, x2: number, y2: number, t: number): number {
+  if (x1 === y1 && x2 === y2) return t;
+  let low = 0;
+  let high = 1;
+  let u = t;
+  for (let i = 0; i < 16; i++) {
+    const x = 3 * (1 - u) * (1 - u) * u * x1 + 3 * (1 - u) * u * u * x2 + u * u * u;
+    if (Math.abs(x - t) < 0.001) break;
+    if (x < t) low = u;
+    else high = u;
+    u = (low + high) / 2;
+  }
+  return 3 * (1 - u) * (1 - u) * u * y1 + 3 * (1 - u) * u * u * y2 + u * u * u;
+}
+
+/**
+ * Safely parses SMIL/CSS time values into seconds (e.g. "0.5s", "500ms", "2").
+ */
+function parseTime(val: string | null | undefined): number {
+  if (!val) return 0;
+  const str = String(val).trim();
+  const num = parseFloat(str);
+  if (isNaN(num)) return 0;
+  if (str.endsWith('ms')) return num / 1000;
+  return num;
+}
+
+/**
+ * Interpolates coordinate pairs, tuples, or single numbers.
+ */
+function interpolateTuple(val1: string, val2: string, ratio: number): string {
+  const p1 = String(val1).trim().split(/[\s,]+/).map(Number);
+  const p2 = String(val2).trim().split(/[\s,]+/).map(Number);
+  if (p1.length > 1 && p1.length === p2.length && !p1.some(isNaN) && !p2.some(isNaN)) {
+    return p1.map((v, i) => Number((v + (p2[i] - v) * ratio).toFixed(4))).join(' ');
+  }
+  const n1 = parseFloat(val1);
+  const n2 = parseFloat(val2);
+  if (!isNaN(n1) && !isNaN(n2)) {
+    return String(Number((n1 + (n2 - n1) * ratio).toFixed(4)));
+  }
+  return ratio >= 0.5 ? val2 : val1;
+}
+
+/**
+ * Evaluates a single SMIL animation element at a specific target time.
+ */
+function evaluateAnimationAtTime(
+  anim: Element,
+  targetTime: number
+): string | null {
+  const tag = anim.tagName.toLowerCase();
+  const begin = parseTime(anim.getAttribute('begin'));
+  const dur = parseTime(anim.getAttribute('dur'));
+  const repeatCount = anim.getAttribute('repeatCount');
+  const isIndefinite = repeatCount === 'indefinite';
+  const repeatNum = !isIndefinite && repeatCount ? parseFloat(repeatCount) : 1;
+  const totalDur = isIndefinite ? Infinity : dur * (isNaN(repeatNum) ? 1 : repeatNum);
+  const fill = anim.getAttribute('fill') || 'remove';
+
+  if (tag === 'set') {
+    const to = anim.getAttribute('to');
+    if (!to) return null;
+    return targetTime >= begin ? to : null;
+  }
+
+  let valList: string[] = [];
+  const rawValues = anim.getAttribute('values');
+  if (rawValues) {
+    valList = rawValues.split(';').map((s) => s.trim()).filter(Boolean);
+  } else if (anim.getAttribute('from') && anim.getAttribute('to')) {
+    valList = [anim.getAttribute('from')!, anim.getAttribute('to')!];
+  } else if (anim.getAttribute('to')) {
+    valList = ['0', anim.getAttribute('to')!];
+  }
+
+  if (valList.length === 0) return null;
+
+  if (targetTime < begin) {
+    return valList[0];
+  }
+
+  let activeRatio = 0;
+  if (targetTime >= begin + totalDur) {
+    if (fill === 'freeze') {
+      activeRatio = 1.0;
+    } else {
+      return null;
+    }
+  } else {
+    const elapsed = targetTime - begin;
+    const currentCycle = dur > 0 ? (elapsed % dur) : 0;
+    activeRatio = dur > 0 ? currentCycle / dur : 0;
+  }
+
+  if (valList.length === 1) return valList[0];
+
+  let keyTimes = anim
+    .getAttribute('keyTimes')
+    ?.split(';')
+    .map((s) => parseFloat(s.trim()))
+    .filter((n) => !isNaN(n));
+
+  if (!keyTimes || keyTimes.length !== valList.length) {
+    keyTimes = valList.map((_, idx) => idx / (valList.length - 1));
+  }
+
+  let idx = 0;
+  for (let k = 0; k < keyTimes.length - 1; k++) {
+    if (activeRatio >= keyTimes[k] && activeRatio <= keyTimes[k + 1]) {
+      idx = k;
+      break;
+    }
+  }
+  if (activeRatio >= 1.0) {
+    idx = keyTimes.length - 2;
+  }
+
+  const t0 = keyTimes[idx];
+  const t1 = keyTimes[idx + 1];
+  const span = t1 - t0;
+  let localRatio = span > 0 ? Math.max(0, Math.min(1, (activeRatio - t0) / span)) : 0;
+
+  if (anim.getAttribute('calcMode') === 'spline') {
+    const keySplinesStr = anim.getAttribute('keySplines');
+    if (keySplinesStr) {
+      const splines = keySplinesStr.split(';').map((s) => s.trim()).filter(Boolean);
+      const splineStr = splines[idx] || splines[0];
+      if (splineStr) {
+        const pts = splineStr.split(/[\s,]+/).map(Number);
+        if (pts.length === 4 && !pts.some(isNaN)) {
+          localRatio = solveCubicBezier(pts[0], pts[1], pts[2], pts[3], localRatio);
+        }
+      }
+    }
+  }
+
+  const v0 = valList[idx];
+  const v1 = valList[idx + 1];
+  return interpolateTuple(v0, v1, localRatio);
+}
+
+/**
  * Parses SVG string to extract its intrinsic dimensions and viewBox.
- * Safe for both browser and SSR / Node.js build environments.
+ * Prioritizes viewBox coordinate system to avoid downsampling physical units (e.g. mm/pt).
  */
 export function parseSvgDimensions(svgString: string): SvgDimensions {
   let viewBoxAttr: string | null = null;
@@ -98,8 +243,14 @@ export function parseSvgDimensions(svgString: string): SvgDimensions {
   const attrWidth = parseLength(attrWidthStr);
   const attrHeight = parseLength(attrHeightStr);
 
-  let width = attrWidth > 0 ? attrWidth : vbWidth > 0 ? vbWidth : 300;
-  let height = attrHeight > 0 ? attrHeight : vbHeight > 0 ? vbHeight : 300;
+  // If viewBox coordinate dimensions exist, prioritize them to preserve artwork resolution
+  let width = vbWidth > 0 ? vbWidth : attrWidth > 0 ? attrWidth : 400;
+  let height = vbHeight > 0 ? vbHeight : attrHeight > 0 ? attrHeight : 400;
+
+  if (vbWidth > 0 && attrWidth > 0 && vbWidth > attrWidth) {
+    width = vbWidth;
+    height = vbHeight;
+  }
 
   width = Math.round(width);
   height = Math.round(height);
@@ -116,7 +267,7 @@ export function parseSvgDimensions(svgString: string): SvgDimensions {
 }
 
 /**
- * Detects whether the SVG has native SMIL or CSS animations.
+ * Accurately detects SVG animations (SMIL and CSS), accounting for all begin, dur, and repeatCount values.
  */
 export function detectSvgAnimations(svgString: string): {
   hasAnimation: boolean;
@@ -124,48 +275,82 @@ export function detectSvgAnimations(svgString: string): {
   hasCssAnimation: boolean;
   detectedDuration: number;
 } {
-  const hasSmil = /<(animate|animateTransform|animateMotion|set)\b/i.test(svgString);
+  const hasSmil = /<(?:animate|animateTransform|animateMotion|set)\b/i.test(svgString);
   const hasCssAnimation = /@keyframes|animation\s*:/i.test(svgString);
 
   let detectedDuration = 2.0;
 
-  // Attempt to parse SMIL dur attribute if present
-  const durMatch = svgString.match(/\bdur\s*=\s*["']([0-9.]+)(s|ms)?["']/i);
-  if (durMatch) {
-    const val = parseFloat(durMatch[1]);
-    const unit = durMatch[2] || 's';
-    if (!isNaN(val) && val > 0) {
-      detectedDuration = unit === 'ms' ? val / 1000 : val;
-    }
-  } else {
-    // Attempt to parse CSS animation duration if present
-    const cssDurMatch = svgString.match(/(?:animation(?:-duration)?\s*:\s*[^;]*?)([0-9.]+)(s|ms)/i);
-    if (cssDurMatch) {
-      const val = parseFloat(cssDurMatch[1]);
-      const unit = cssDurMatch[2] || 's';
-      if (!isNaN(val) && val > 0) {
-        detectedDuration = unit === 'ms' ? val / 1000 : val;
+  if (hasSmil) {
+    const animRegex = /<(?:animate|animateTransform|animateMotion|set)\b([^>]*?)(?:\/?>)/gi;
+    let match: RegExpExecArray | null;
+    let maxFiniteTime = 0;
+    let maxIntroTime = 0;
+    let loopPeriod = 0;
+
+    while ((match = animRegex.exec(svgString)) !== null) {
+      const attrs = match[1];
+      const beginMatch = attrs.match(/\bbegin\s*=\s*["']([^"']+)["']/i);
+      const durMatch = attrs.match(/\bdur\s*=\s*["']([^"']+)["']/i);
+      const repMatch = attrs.match(/\brepeatCount\s*=\s*["']([^"']+)["']/i);
+
+      const begin = beginMatch ? parseTime(beginMatch[1]) : 0;
+      const dur = durMatch ? parseTime(durMatch[1]) : 0;
+      const isIndefinite = repMatch ? repMatch[1].toLowerCase() === 'indefinite' : false;
+      const reps = !isIndefinite && repMatch ? parseFloat(repMatch[1]) : 1;
+
+      if (isIndefinite) {
+        maxIntroTime = Math.max(maxIntroTime, begin);
+        loopPeriod = Math.max(loopPeriod, dur);
+      } else if (dur > 0) {
+        maxFiniteTime = Math.max(maxFiniteTime, begin + dur * (isNaN(reps) ? 1 : reps));
       }
     }
+
+    if (maxFiniteTime > 0 && loopPeriod > 0) {
+      detectedDuration = maxFiniteTime + loopPeriod;
+    } else if (maxFiniteTime > 0) {
+      detectedDuration = maxFiniteTime;
+    } else if (loopPeriod > 0) {
+      detectedDuration = maxIntroTime + loopPeriod;
+    }
+  } else if (hasCssAnimation) {
+    const cssDurMatches = Array.from(svgString.matchAll(/(?:animation(?:-duration)?\s*:\s*[^;]*?)([0-9.]+)(s|ms)/gi));
+    let maxCssDur = 0;
+    for (const m of cssDurMatches) {
+      const val = parseFloat(m[1]);
+      const unit = m[2] || 's';
+      const durSec = unit === 'ms' ? val / 1000 : val;
+      if (!isNaN(durSec) && durSec > maxCssDur) {
+        maxCssDur = durSec;
+      }
+    }
+    if (maxCssDur > 0) {
+      detectedDuration = maxCssDur;
+    }
   }
+
+  // Sensible bounds: minimum 0.5s, maximum 10s
+  detectedDuration = Math.min(Math.max(detectedDuration, 0.5), 10.0);
 
   return {
     hasAnimation: hasSmil || hasCssAnimation,
     hasSmil,
     hasCssAnimation,
-    detectedDuration: Math.min(Math.max(detectedDuration, 0.5), 8)
+    detectedDuration: Number(detectedDuration.toFixed(2))
   };
 }
 
 /**
- * Normalizes an SVG string so that it has explicit width, height, and xmlns.
- * Guarantees that browser Image rasterizer has non-zero natural dimensions.
+ * Evaluates an SVG document at timestamp t:
+ * - Computes and applies all SMIL transforms, opacities, and filter values directly to target DOM elements.
+ * - Injects paused CSS animation offsets for CSS keyframes.
+ * - Strips SMIL animation tags so the browser renders a clean, static, high-fidelity vector frame.
  */
-export function normalizeSvgString(
+export function evaluateSmilSvgString(
   svgString: string,
+  targetTime: number,
   targetWidth: number,
-  targetHeight: number,
-  timeOffset?: number
+  targetHeight: number
 ): string {
   if (typeof window === 'undefined' || typeof DOMParser === 'undefined') {
     return svgString;
@@ -175,7 +360,6 @@ export function normalizeSvgString(
     const parser = new DOMParser();
     const doc = parser.parseFromString(svgString, 'image/svg+xml');
     const svgEl = doc.querySelector('svg');
-
     if (!svgEl) return svgString;
 
     if (!svgEl.getAttribute('xmlns')) {
@@ -189,20 +373,63 @@ export function normalizeSvgString(
       svgEl.setAttribute('viewBox', `0 0 ${rawW} ${rawH}`);
     }
 
-    // Force positive explicit dimensions for browser Image rasterization
     svgEl.setAttribute('width', `${targetWidth}`);
     svgEl.setAttribute('height', `${targetHeight}`);
 
-    // If CSS animation time offset is requested, inject negative animation-delay to pause at timestamp
-    if (timeOffset !== undefined && timeOffset >= 0) {
-      const styleEl = doc.createElementNS('http://www.w3.org/2000/svg', 'style');
-      styleEl.textContent = `
-        *, *::before, *::after {
-          animation-delay: -${timeOffset.toFixed(3)}s !important;
-          animation-play-state: paused !important;
+    // If CSS animations are present, inject paused state with time offset
+    const styleEl = doc.createElementNS('http://www.w3.org/2000/svg', 'style');
+    styleEl.textContent = `
+      *, *::before, *::after {
+        animation-delay: -${targetTime.toFixed(3)}s !important;
+        animation-play-state: paused !important;
+      }
+    `;
+    svgEl.insertBefore(styleEl, svgEl.firstChild);
+
+    // SMIL Animation evaluation
+    const animElements = Array.from(doc.querySelectorAll('animate, animateTransform, animateMotion, set'));
+    const elementTransforms = new Map<Element, string[]>();
+
+    for (const anim of animElements) {
+      const href = anim.getAttribute('href') || anim.getAttribute('xlink:href');
+      const target = (href ? doc.querySelector(href) : anim.parentElement) as HTMLElement | SVGElement | null;
+      if (!target) continue;
+
+      const val = evaluateAnimationAtTime(anim, targetTime);
+      const tag = anim.tagName.toLowerCase();
+      const attrName = anim.getAttribute('attributeName') || (tag === 'animatetransform' ? 'transform' : '');
+
+      if (val !== null && val !== undefined) {
+        if (tag === 'animatetransform' || attrName === 'transform') {
+          const type = anim.getAttribute('type') || 'translate';
+          if (!elementTransforms.has(target)) {
+            elementTransforms.set(target, []);
+          }
+          elementTransforms.get(target)!.push(`${type}(${val})`);
+        } else if (attrName === 'opacity') {
+          target.setAttribute('opacity', String(val));
+          if ('style' in target) {
+            target.style.opacity = String(val);
+          }
+        } else if (attrName === 'stroke-dashoffset') {
+          target.setAttribute('stroke-dashoffset', String(val));
+          if ('style' in target) {
+            target.style.strokeDashoffset = String(val);
+          }
+        } else {
+          target.setAttribute(attrName, String(val));
         }
-      `;
-      svgEl.insertBefore(styleEl, svgEl.firstChild);
+      }
+    }
+
+    // Apply combined transforms to elements
+    for (const [el, transformList] of elementTransforms.entries()) {
+      el.setAttribute('transform', transformList.join(' '));
+    }
+
+    // Remove SMIL animation tags so the browser renders clean static vector snapshot
+    for (const anim of animElements) {
+      anim.remove();
     }
 
     return new XMLSerializer().serializeToString(doc);
@@ -213,7 +440,6 @@ export function normalizeSvgString(
 
 /**
  * Safely converts an SVG string into an HTMLImageElement using a Base64 Data URI.
- * Guarantees zero blob-revocation race conditions and full vector rasterization.
  */
 function loadSvgImage(svgString: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -225,7 +451,6 @@ function loadSvgImage(svgString: string): Promise<HTMLImageElement> {
       safeSvg = safeSvg.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
     }
 
-    // Safe UTF-8 Base64 conversion
     let dataUri: string;
     try {
       const base64 = btoa(unescape(encodeURIComponent(safeSvg)));
@@ -246,7 +471,6 @@ function loadSvgImage(svgString: string): Promise<HTMLImageElement> {
     };
 
     img.onerror = () => {
-      // Fallback with URI component
       const fallback = new Image();
       fallback.crossOrigin = 'anonymous';
       fallback.onload = () => resolve(fallback);
@@ -294,12 +518,6 @@ export async function convertSvgToGif(
   let targetWidth = Math.round(dims.width * scale);
   let targetHeight = Math.round(dims.height * scale);
 
-  // If live DOM element is available, adopt its rendered size
-  if (options.domElement && options.domElement.clientWidth > 0 && options.domElement.clientHeight > 0) {
-    targetWidth = Math.round(options.domElement.clientWidth * scale);
-    targetHeight = Math.round(options.domElement.clientHeight * scale);
-  }
-
   // Clamp maximum dimension to 1400px to maintain crisp quality while staying well within memory bounds
   const maxAllowed = 1400;
   if (targetWidth > maxAllowed || targetHeight > maxAllowed) {
@@ -326,18 +544,6 @@ export async function convertSvgToGif(
     : 1;
 
   const delayMs = !isAnimated ? 100 : Math.max(20, Math.round(1000 / fps));
-
-  // Dynamically load html2canvas in browser
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let h2c: any = null;
-  if (typeof window !== 'undefined' && options.domElement) {
-    try {
-      const mod = await import('html2canvas');
-      h2c = mod.default || mod;
-    } catch {
-      h2c = null;
-    }
-  }
 
   const encoder = GIFEncoder();
   const canvas = document.createElement('canvas');
@@ -366,61 +572,19 @@ export async function convertSvgToGif(
       ctx.fillRect(0, 0, targetWidth, targetHeight);
     }
 
-    // 2. Prepare normalized frame SVG
+    // 2. Prepare evaluated frame SVG
     let frameSvg: string;
     if (isSequence) {
-      frameSvg = normalizeSvgString(svgInputs[f], targetWidth, targetHeight);
-    } else if (anim.hasCssAnimation || anim.hasSmil) {
-      frameSvg = normalizeSvgString(firstSvg, targetWidth, targetHeight, currentTime);
+      frameSvg = evaluateSmilSvgString(svgInputs[f], 0, targetWidth, targetHeight);
+    } else if (isAnimated) {
+      frameSvg = evaluateSmilSvgString(firstSvg, currentTime, targetWidth, targetHeight);
     } else {
-      frameSvg = normalizeSvgString(firstSvg, targetWidth, targetHeight);
+      frameSvg = evaluateSmilSvgString(firstSvg, 0, targetWidth, targetHeight);
     }
 
-    // 3. Render into canvas (prefer live DOM capture via html2canvas to capture foreignObject/CSS/fonts, fallback to Base64 image)
-    let drawn = false;
-    if (h2c && options.domElement) {
-      try {
-        if (f > 0 && isAnimated) {
-          // Allow live browser animations to advance naturally
-          await new Promise((resolve) => setTimeout(resolve, delayMs));
-        }
-
-        const h2cCanvas = await h2c(options.domElement, {
-          backgroundColor: isTransparent ? null : backgroundColor,
-          scale,
-          logging: false,
-          useCORS: true,
-          allowTaint: true
-        });
-
-        if (h2cCanvas && h2cCanvas.width > 0 && h2cCanvas.height > 0) {
-          const h2cCtx = h2cCanvas.getContext('2d');
-          const testData = h2cCtx?.getImageData(0, 0, h2cCanvas.width, h2cCanvas.height)?.data;
-          let hasPixels = false;
-          if (testData) {
-            for (let i = 3; i < testData.length; i += 4) {
-              if (testData[i] > 10) {
-                hasPixels = true;
-                break;
-              }
-            }
-          }
-
-          if (hasPixels) {
-            ctx.drawImage(h2cCanvas, 0, 0, targetWidth, targetHeight);
-            drawn = true;
-          }
-        }
-      } catch {
-        drawn = false;
-      }
-    }
-
-    if (!drawn) {
-      const img = await loadSvgImage(frameSvg);
-      ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
-    }
-
+    // 3. Render into canvas via browser native Image vector rasterization
+    const img = await loadSvgImage(frameSvg);
+    ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
     ctx.restore();
 
     // 4. Extract pixel data & quantize
