@@ -11,6 +11,7 @@ export interface SvgDimensions {
 }
 
 export interface GifConversionOptions {
+  domElement?: HTMLElement | null;
   quality?: QualityPreset;
   width?: number;
   height?: number;
@@ -293,8 +294,14 @@ export async function convertSvgToGif(
   let targetWidth = Math.round(dims.width * scale);
   let targetHeight = Math.round(dims.height * scale);
 
-  // Clamp maximum dimension to 1200px to maintain crisp quality while staying well within memory bounds
-  const maxAllowed = 1200;
+  // If live DOM element is available, adopt its rendered size
+  if (options.domElement && options.domElement.clientWidth > 0 && options.domElement.clientHeight > 0) {
+    targetWidth = Math.round(options.domElement.clientWidth * scale);
+    targetHeight = Math.round(options.domElement.clientHeight * scale);
+  }
+
+  // Clamp maximum dimension to 1400px to maintain crisp quality while staying well within memory bounds
+  const maxAllowed = 1400;
   if (targetWidth > maxAllowed || targetHeight > maxAllowed) {
     if (targetWidth >= targetHeight) {
       targetHeight = Math.round((maxAllowed / targetWidth) * targetHeight);
@@ -319,6 +326,18 @@ export async function convertSvgToGif(
     : 1;
 
   const delayMs = !isAnimated ? 100 : Math.max(20, Math.round(1000 / fps));
+
+  // Dynamically load html2canvas in browser
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let h2c: any = null;
+  if (typeof window !== 'undefined' && options.domElement) {
+    try {
+      const mod = await import('html2canvas');
+      h2c = mod.default || mod;
+    } catch {
+      h2c = null;
+    }
+  }
 
   const encoder = GIFEncoder();
   const canvas = document.createElement('canvas');
@@ -357,9 +376,51 @@ export async function convertSvgToGif(
       frameSvg = normalizeSvgString(firstSvg, targetWidth, targetHeight);
     }
 
-    // 3. Render into canvas
-    const img = await loadSvgImage(frameSvg);
-    ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+    // 3. Render into canvas (prefer live DOM capture via html2canvas to capture foreignObject/CSS/fonts, fallback to Base64 image)
+    let drawn = false;
+    if (h2c && options.domElement) {
+      try {
+        if (f > 0 && isAnimated) {
+          // Allow live browser animations to advance naturally
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+        }
+
+        const h2cCanvas = await h2c(options.domElement, {
+          backgroundColor: isTransparent ? null : backgroundColor,
+          scale,
+          logging: false,
+          useCORS: true,
+          allowTaint: true
+        });
+
+        if (h2cCanvas && h2cCanvas.width > 0 && h2cCanvas.height > 0) {
+          const h2cCtx = h2cCanvas.getContext('2d');
+          const testData = h2cCtx?.getImageData(0, 0, h2cCanvas.width, h2cCanvas.height)?.data;
+          let hasPixels = false;
+          if (testData) {
+            for (let i = 3; i < testData.length; i += 4) {
+              if (testData[i] > 10) {
+                hasPixels = true;
+                break;
+              }
+            }
+          }
+
+          if (hasPixels) {
+            ctx.drawImage(h2cCanvas, 0, 0, targetWidth, targetHeight);
+            drawn = true;
+          }
+        }
+      } catch {
+        drawn = false;
+      }
+    }
+
+    if (!drawn) {
+      const img = await loadSvgImage(frameSvg);
+      ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+    }
+
     ctx.restore();
 
     // 4. Extract pixel data & quantize

@@ -32,8 +32,10 @@ export default function SvgToGifStudio() {
   const [progressPercent, setProgressPercent] = useState<number>(0);
   const [conversionResult, setConversionResult] = useState<ConversionResult | null>(null);
   const [copied, setCopied] = useState<boolean>(false);
+  const [activeTab, setActiveTab] = useState<'svg' | 'gif'>('svg');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const svgWrapperRef = useRef<HTMLDivElement>(null);
 
   // Active SVG content
   const activeSvg = useMemo(() => {
@@ -145,6 +147,7 @@ export default function SvgToGifStudio() {
       const result = await convertSvgToGif(
         svgInputs,
         {
+          domElement: svgWrapperRef.current,
           quality,
           backgroundColor: resolvedBgColor
         },
@@ -154,6 +157,7 @@ export default function SvgToGifStudio() {
       );
 
       setConversionResult(result);
+      setActiveTab('gif');
 
       // Trigger immediate download
       const baseName = fileName.replace(/\.[^/.]+$/, '') || 'vector';
@@ -484,10 +488,38 @@ export default function SvgToGifStudio() {
             {/* Right Column: Live SVG & Output Preview (7 Cols) */}
             <div className="lg:col-span-7 space-y-6">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                  <Eye className="w-4 h-4 text-purple-500" />
-                  Live Preview
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                    <Eye className="w-4 h-4 text-purple-500" />
+                    Preview
+                  </span>
+                  {conversionResult && (
+                    <div className="flex bg-muted p-0.5 rounded-lg border text-[11px] font-semibold">
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('svg')}
+                        className={`px-2.5 py-0.5 rounded-md transition-all ${
+                          activeTab === 'svg'
+                            ? 'bg-background text-foreground shadow-sm font-bold'
+                            : 'text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        Live SVG
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('gif')}
+                        className={`px-2.5 py-0.5 rounded-md transition-all ${
+                          activeTab === 'gif'
+                            ? 'bg-background text-foreground shadow-sm font-bold'
+                            : 'text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        Converted GIF
+                      </button>
+                    </div>
+                  )}
+                </div>
                 {conversionResult && (
                   <span className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2.5 py-0.5 rounded-full border border-emerald-500/20">
                     {(conversionResult.size / 1024).toFixed(1)} KB GIF
@@ -507,20 +539,33 @@ export default function SvgToGifStudio() {
                 }}
               >
                 {activeSvg ? (
-                  conversionResult ? (
-                    /* Rendered GIF Preview */
-                    <img
-                      src={conversionResult.url}
-                      alt="Generated GIF Preview"
-                      className="max-w-full max-h-full object-contain drop-shadow-md rounded-lg"
-                    />
-                  ) : (
-                    /* Live SVG Preview (with live native animations) */
+                  <>
+                    {/* Live SVG container: always mounted so html2canvas can capture live DOM computed styles and foreignObjects */}
                     <div
+                      ref={svgWrapperRef}
                       dangerouslySetInnerHTML={{ __html: activeSvg }}
+                      style={{
+                        position: conversionResult && activeTab === 'gif' ? 'absolute' : 'relative',
+                        opacity: conversionResult && activeTab === 'gif' ? 0 : 1,
+                        pointerEvents: conversionResult && activeTab === 'gif' ? 'none' : 'auto',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        padding: 0,
+                        margin: 0
+                      }}
                       className="max-w-full max-h-full flex items-center justify-center [&>svg]:max-w-full [&>svg]:max-h-full drop-shadow-sm"
                     />
-                  )
+
+                    {/* Rendered GIF Preview */}
+                    {conversionResult && activeTab === 'gif' && (
+                      <img
+                        src={conversionResult.url}
+                        alt="Generated GIF Preview"
+                        className="max-w-full max-h-full object-contain drop-shadow-md rounded-lg"
+                      />
+                    )}
+                  </>
                 ) : (
                   <div className="text-center space-y-2 p-6">
                     <FileImage className="w-12 h-12 text-muted-foreground mx-auto stroke-1" />
