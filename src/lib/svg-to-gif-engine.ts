@@ -1,18 +1,5 @@
 import { GIFEncoder, quantize, applyPalette } from 'gifenc';
 
-export type MotionPreset =
-  | 'static'
-  | 'spin'
-  | 'pulse'
-  | 'bounce'
-  | 'float'
-  | 'wobble'
-  | 'fade'
-  | 'shake'
-  | 'hue-shift'
-  | 'smil'
-  | 'sequence';
-
 export interface SvgDimensions {
   width: number;
   height: number;
@@ -22,15 +9,12 @@ export interface SvgDimensions {
 }
 
 export interface GifConversionOptions {
-  width: number;
-  height: number;
-  fps: number;
-  duration: number; // in seconds
-  loop: number; // 0 for infinite, -1 for play once, n for n times
-  backgroundColor: string; // 'transparent' or hex/rgb
-  maxColors: number; // 16 to 256
-  motionPreset: MotionPreset;
-  clockwise?: boolean;
+  width?: number;
+  height?: number;
+  fps?: number;
+  duration?: number; // in seconds
+  backgroundColor?: string; // 'transparent' or hex
+  maxColors?: number;
 }
 
 export interface FrameProgress {
@@ -48,7 +32,7 @@ export interface ConversionResult {
   height: number;
   totalFrames: number;
   duration: number;
-  frameThumbnails: string[];
+  isAnimated: boolean;
 }
 
 /**
@@ -113,7 +97,6 @@ export function parseSvgDimensions(svgString: string): SvgDimensions {
   let width = attrWidth > 0 ? attrWidth : vbWidth > 0 ? vbWidth : 300;
   let height = attrHeight > 0 ? attrHeight : vbHeight > 0 ? vbHeight : 300;
 
-  // Round to integer pixels
   width = Math.round(width);
   height = Math.round(height);
 
@@ -135,12 +118,12 @@ export function detectSvgAnimations(svgString: string): {
   hasAnimation: boolean;
   hasSmil: boolean;
   hasCssAnimation: boolean;
-  suggestedDuration: number;
+  detectedDuration: number;
 } {
   const hasSmil = /<(animate|animateTransform|animateMotion|set)\b/i.test(svgString);
   const hasCssAnimation = /@keyframes|animation\s*:/i.test(svgString);
 
-  let suggestedDuration = 2.0;
+  let detectedDuration = 2.0;
 
   // Attempt to parse SMIL dur attribute if present
   const durMatch = svgString.match(/\bdur\s*=\s*["']([0-9.]+)(s|ms)?["']/i);
@@ -148,7 +131,17 @@ export function detectSvgAnimations(svgString: string): {
     const val = parseFloat(durMatch[1]);
     const unit = durMatch[2] || 's';
     if (!isNaN(val) && val > 0) {
-      suggestedDuration = unit === 'ms' ? val / 1000 : val;
+      detectedDuration = unit === 'ms' ? val / 1000 : val;
+    }
+  } else {
+    // Attempt to parse CSS animation duration if present
+    const cssDurMatch = svgString.match(/(?:animation(?:-duration)?\s*:\s*[^;]*?)([0-9.]+)(s|ms)/i);
+    if (cssDurMatch) {
+      const val = parseFloat(cssDurMatch[1]);
+      const unit = cssDurMatch[2] || 's';
+      if (!isNaN(val) && val > 0) {
+        detectedDuration = unit === 'ms' ? val / 1000 : val;
+      }
     }
   }
 
@@ -156,7 +149,7 @@ export function detectSvgAnimations(svgString: string): {
     hasAnimation: hasSmil || hasCssAnimation,
     hasSmil,
     hasCssAnimation,
-    suggestedDuration: Math.min(Math.max(suggestedDuration, 0.5), 10)
+    detectedDuration: Math.min(Math.max(detectedDuration, 0.5), 8)
   };
 }
 
@@ -167,7 +160,8 @@ export function detectSvgAnimations(svgString: string): {
 export function normalizeSvgString(
   svgString: string,
   targetWidth: number,
-  targetHeight: number
+  targetHeight: number,
+  timeOffset?: number // in seconds, for CSS animation stepping
 ): string {
   if (typeof window === 'undefined' || typeof DOMParser === 'undefined') {
     return svgString;
@@ -194,88 +188,22 @@ export function normalizeSvgString(
     svgEl.setAttribute('width', `${targetWidth}`);
     svgEl.setAttribute('height', `${targetHeight}`);
 
+    // If timeOffset is provided for CSS animation stepping, inject paused animation-delay style
+    if (timeOffset !== undefined && timeOffset >= 0) {
+      const styleEl = doc.createElementNS('http://www.w3.org/2000/svg', 'style');
+      styleEl.textContent = `
+        *, *::before, *::after {
+          animation-delay: -${timeOffset.toFixed(3)}s !important;
+          animation-play-state: paused !important;
+        }
+      `;
+      svgEl.insertBefore(styleEl, svgEl.firstChild);
+    }
+
     return new XMLSerializer().serializeToString(doc);
   } catch {
     return svgString;
   }
-}
-
-/**
- * Computes procedural transformation state for a given motion preset and progress t in [0, 1].
- */
-export function computeMotionTransform(
-  preset: MotionPreset,
-  progress: number, // 0 to 1
-  canvasWidth: number,
-  canvasHeight: number,
-  clockwise = true
-) {
-  let rotate = 0;
-  let scale = 1;
-  let translateX = 0;
-  let translateY = 0;
-  let opacity = 1;
-  let hueRotate = 0;
-
-  const dir = clockwise ? 1 : -1;
-
-  switch (preset) {
-    case 'spin':
-      rotate = 360 * progress * dir;
-      break;
-
-    case 'pulse':
-      // Smooth sine curve: 1.0 -> 1.18 -> 1.0
-      scale = 1 + 0.18 * Math.sin(progress * Math.PI * 2);
-      break;
-
-    case 'bounce': {
-      // Parabolic bounce with floor squash
-      const bounceHeight = canvasHeight * 0.22;
-      const t = progress % 1;
-      // 0 -> 0.5 down, 0.5 -> 1.0 up
-      const phase = Math.sin(t * Math.PI);
-      translateY = -bounceHeight * phase;
-      if (phase < 0.15) {
-        // squash at ground
-        scale = 1 + (0.15 - phase) * 0.8;
-      }
-      break;
-    }
-
-    case 'float':
-      // Gentle levitation
-      translateY = Math.sin(progress * Math.PI * 2) * (canvasHeight * 0.08);
-      break;
-
-    case 'wobble':
-      // Pendulum swing -16 deg to +16 deg
-      rotate = Math.sin(progress * Math.PI * 2) * 16 * dir;
-      break;
-
-    case 'fade':
-      // Opacity breathing 0.2 to 1.0
-      opacity = 0.2 + 0.8 * (0.5 + 0.5 * Math.cos(progress * Math.PI * 2));
-      break;
-
-    case 'shake':
-      // Rapid horizontal alert oscillation
-      translateX = Math.sin(progress * Math.PI * 8) * (canvasWidth * 0.04);
-      break;
-
-    case 'hue-shift':
-      hueRotate = 360 * progress;
-      break;
-
-    case 'static':
-    case 'smil':
-    case 'sequence':
-    default:
-      // No procedural transform
-      break;
-  }
-
-  return { rotate, scale, translateX, translateY, opacity, hueRotate };
 }
 
 /**
@@ -302,79 +230,80 @@ function loadSvgImage(svgString: string): Promise<HTMLImageElement> {
 }
 
 /**
- * Main conversion function: converts SVG (or frame sequence) into an optimized GIF.
+ * Main conversion function: converts SVG (or frame sequence) into an optimized GIF,
+ * faithfully preserving the SVG's own intrinsic animations without artificial presets.
  */
 export async function convertSvgToGif(
   svgInputs: string[], // single SVG or sequence of SVG strings
-  options: GifConversionOptions,
+  options: GifConversionOptions = {},
   onProgress?: (progress: FrameProgress) => void
 ): Promise<ConversionResult> {
-  const {
-    width,
-    height,
-    fps,
-    duration,
-    loop,
-    backgroundColor,
-    maxColors,
-    motionPreset,
-    clockwise = true
-  } = options;
+  const firstSvg = svgInputs[0] || '';
+  const dims = parseSvgDimensions(firstSvg);
+  const anim = detectSvgAnimations(firstSvg);
 
-  const isTransparent = !backgroundColor || backgroundColor === 'transparent';
-  const isSequence = motionPreset === 'sequence' && svgInputs.length > 1;
+  const isSequence = svgInputs.length > 1;
+  const isAnimated = isSequence || anim.hasAnimation;
 
-  // Determine total frames
-  let totalFrames = 1;
-  if (motionPreset === 'static') {
-    totalFrames = 1;
-  } else if (isSequence) {
-    totalFrames = svgInputs.length;
-  } else {
-    totalFrames = Math.max(1, Math.round(fps * duration));
+  // Determine width & height: keep natural dimensions, clamp between 64 and 512 for optimal performance
+  let targetWidth = options.width || dims.width;
+  let targetHeight = options.height || dims.height;
+
+  if (!options.width && !options.height) {
+    const maxDim = 400;
+    if (targetWidth > maxDim || targetHeight > maxDim) {
+      if (dims.aspectRatio >= 1) {
+        targetWidth = maxDim;
+        targetHeight = Math.round(maxDim / dims.aspectRatio);
+      } else {
+        targetHeight = maxDim;
+        targetWidth = Math.round(maxDim * dims.aspectRatio);
+      }
+    }
   }
 
-  // Calculate delay per frame in milliseconds
-  // In GIF standard, delay is specified in 1/100ths of a second (10ms multiples)
-  const delayMs = motionPreset === 'static' ? 100 : Math.max(20, Math.round(1000 / fps));
+  targetWidth = Math.max(16, Math.min(1024, targetWidth));
+  targetHeight = Math.max(16, Math.min(1024, targetHeight));
 
-  // Initialize GIFEncoder
+  const fps = options.fps || (isAnimated ? 20 : 1);
+  const duration = options.duration || (isAnimated ? anim.detectedDuration : 0.1);
+  const backgroundColor = options.backgroundColor || 'transparent';
+  const maxColors = options.maxColors || 256;
+  const isTransparent = !backgroundColor || backgroundColor === 'transparent';
+
+  const totalFrames = isSequence
+    ? svgInputs.length
+    : isAnimated
+    ? Math.max(2, Math.round(fps * duration))
+    : 1;
+
+  const delayMs = !isAnimated ? 100 : Math.max(20, Math.round(1000 / fps));
+
   const encoder = GIFEncoder();
-
-  // Create working canvas
   const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
+  canvas.width = targetWidth;
+  canvas.height = targetHeight;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) throw new Error('Could not obtain Canvas 2D context.');
-
-  const frameThumbnails: string[] = [];
 
   // Setup DOM container if SMIL stepping is needed
   let smilContainer: HTMLDivElement | null = null;
   let smilSvgEl: SVGSVGElement | null = null;
 
-  if (motionPreset === 'smil') {
+  if (anim.hasSmil && !isSequence) {
     smilContainer = document.createElement('div');
     smilContainer.style.position = 'fixed';
     smilContainer.style.left = '-9999px';
     smilContainer.style.top = '-9999px';
-    smilContainer.style.width = `${width}px`;
-    smilContainer.style.height = `${height}px`;
+    smilContainer.style.width = `${targetWidth}px`;
+    smilContainer.style.height = `${targetHeight}px`;
     smilContainer.style.visibility = 'hidden';
-    smilContainer.innerHTML = normalizeSvgString(svgInputs[0], width, height);
+    smilContainer.innerHTML = normalizeSvgString(firstSvg, targetWidth, targetHeight);
     document.body.appendChild(smilContainer);
     smilSvgEl = smilContainer.querySelector('svg');
     if (smilSvgEl && typeof smilSvgEl.pauseAnimations === 'function') {
       smilSvgEl.pauseAnimations();
     }
-  }
-
-  // Pre-load base image for procedural transforms to avoid re-parsing SVG on every frame
-  let baseImage: HTMLImageElement | null = null;
-  if (!isSequence && motionPreset !== 'smil') {
-    const normalizedSvg = normalizeSvgString(svgInputs[0], width, height);
-    baseImage = await loadSvgImage(normalizedSvg);
   }
 
   try {
@@ -389,73 +318,45 @@ export async function convertSvgToGif(
         percent: Math.round(((f + 0.3) / totalFrames) * 100)
       });
 
-      // 1. Prepare canvas background
+      // Clear or fill background
       ctx.save();
       if (isTransparent) {
-        ctx.clearRect(0, 0, width, height);
+        ctx.clearRect(0, 0, targetWidth, targetHeight);
       } else {
         ctx.fillStyle = backgroundColor;
-        ctx.fillRect(0, 0, width, height);
+        ctx.fillRect(0, 0, targetWidth, targetHeight);
       }
 
-      // 2. Render frame
+      // Render frame image
       if (isSequence) {
         // Multi-frame sequence
-        const frameSvg = normalizeSvgString(svgInputs[f], width, height);
-        const seqImg = await loadSvgImage(frameSvg);
-        ctx.drawImage(seqImg, 0, 0, width, height);
-      } else if (motionPreset === 'smil' && smilSvgEl) {
-        // Native SMIL frame stepping
+        const frameSvg = normalizeSvgString(svgInputs[f], targetWidth, targetHeight);
+        const img = await loadSvgImage(frameSvg);
+        ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+      } else if (anim.hasSmil && smilSvgEl) {
+        // SMIL animated SVG
         if (typeof smilSvgEl.setCurrentTime === 'function') {
           smilSvgEl.setCurrentTime(currentTime);
         }
         const frameSvgStr = new XMLSerializer().serializeToString(smilSvgEl);
-        const smilImg = await loadSvgImage(frameSvgStr);
-        ctx.drawImage(smilImg, 0, 0, width, height);
-      } else if (baseImage) {
-        // Procedural motion or static
-        const transform = computeMotionTransform(
-          motionPreset,
-          progressRatio,
-          width,
-          height,
-          clockwise
-        );
-
-        if (transform.opacity !== 1) {
-          ctx.globalAlpha = transform.opacity;
-        }
-
-        if (transform.hueRotate !== 0) {
-          ctx.filter = `hue-rotate(${transform.hueRotate}deg)`;
-        }
-
-        ctx.translate(
-          width / 2 + transform.translateX,
-          height / 2 + transform.translateY
-        );
-
-        if (transform.rotate !== 0) {
-          ctx.rotate((transform.rotate * Math.PI) / 180);
-        }
-
-        if (transform.scale !== 1) {
-          ctx.scale(transform.scale, transform.scale);
-        }
-
-        ctx.translate(-width / 2, -height / 2);
-        ctx.drawImage(baseImage, 0, 0, width, height);
+        const img = await loadSvgImage(frameSvgStr);
+        ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+      } else if (anim.hasCssAnimation) {
+        // CSS animated SVG: stepped via negative animation-delay
+        const frameSvg = normalizeSvgString(firstSvg, targetWidth, targetHeight, currentTime);
+        const img = await loadSvgImage(frameSvg);
+        ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+      } else {
+        // Static SVG
+        const frameSvg = normalizeSvgString(firstSvg, targetWidth, targetHeight);
+        const img = await loadSvgImage(frameSvg);
+        ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
       }
 
       ctx.restore();
 
-      // Capture thumbnail (for first 8 frames or static)
-      if (f < 8 || f === totalFrames - 1) {
-        frameThumbnails.push(canvas.toDataURL('image/png'));
-      }
-
-      // 3. Extract RGBA pixel data
-      const imageData = ctx.getImageData(0, 0, width, height);
+      // Extract pixel data & quantize
+      const imageData = ctx.getImageData(0, 0, targetWidth, targetHeight);
       const rgba = imageData.data;
 
       onProgress?.({
@@ -465,8 +366,6 @@ export async function convertSvgToGif(
         percent: Math.round(((f + 0.6) / totalFrames) * 100)
       });
 
-      // 4. Quantize colors & palette
-      // If transparent, use 'rgba4444' so transparency is retained
       const format = isTransparent ? 'rgba4444' : 'rgb565';
       const palette = quantize(rgba, maxColors, {
         format,
@@ -476,7 +375,6 @@ export async function convertSvgToGif(
 
       const index = applyPalette(rgba, palette, format);
 
-      // Find transparent color index in palette
       let transparentIndex = -1;
       if (isTransparent) {
         transparentIndex = palette.findIndex((p) => p[3] < 128);
@@ -489,18 +387,16 @@ export async function convertSvgToGif(
         percent: Math.round(((f + 1.0) / totalFrames) * 100)
       });
 
-      // 5. Write frame to GIF
-      encoder.writeFrame(index, width, height, {
+      encoder.writeFrame(index, targetWidth, targetHeight, {
         palette,
         delay: delayMs,
-        repeat: f === 0 ? loop : undefined,
+        repeat: f === 0 ? 0 : undefined, // infinite loop for animated GIFs
         transparent: transparentIndex !== -1,
         transparentIndex: transparentIndex !== -1 ? transparentIndex : undefined,
-        dispose: isTransparent ? 2 : 1 // 2 = restore to background color for clean transparency
+        dispose: isTransparent ? 2 : 1
       });
     }
 
-    // Finalize GIF stream
     encoder.finish();
     const rawBytes = encoder.bytes();
     const blob = new Blob([rawBytes.buffer as ArrayBuffer], { type: 'image/gif' });
@@ -510,11 +406,11 @@ export async function convertSvgToGif(
       blob,
       url,
       size: rawBytes.length,
-      width,
-      height,
+      width: targetWidth,
+      height: targetHeight,
       totalFrames,
-      duration: motionPreset === 'static' ? 0 : totalFrames * (delayMs / 1000),
-      frameThumbnails
+      duration: !isAnimated ? 0 : totalFrames * (delayMs / 1000),
+      isAnimated
     };
   } finally {
     if (smilContainer && smilContainer.parentNode) {
