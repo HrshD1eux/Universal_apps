@@ -19,6 +19,7 @@ export interface GifConversionOptions {
   duration?: number; // in seconds
   backgroundColor?: string; // 'transparent' or hex
   maxColors?: number;
+  padding?: number; // Extra margin / white space ratio (e.g. 0.10 for 10% whitespace)
 }
 
 export interface FrameProgress {
@@ -185,6 +186,67 @@ function evaluateAnimationAtTime(
 }
 
 /**
+ * Applies extra margin / white space to an SVG by expanding its viewBox.
+ * Centers the artwork with uniform padding around all borders.
+ */
+export function applySvgPadding(svgString: string, paddingRatio: number): string {
+  if (!svgString || !paddingRatio || paddingRatio <= 0) return svgString;
+
+  if (typeof window !== 'undefined' && typeof DOMParser !== 'undefined') {
+    try {
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(svgString, 'image/svg+xml');
+      const svgEl = doc.querySelector('svg');
+      if (svgEl) {
+        const existingViewBox = svgEl.getAttribute('viewBox');
+        let minX = 0;
+        let minY = 0;
+        let vbW = 400;
+        let vbH = 400;
+
+        if (existingViewBox) {
+          const parts = existingViewBox.trim().split(/[\s,]+/).map(Number);
+          if (parts.length === 4 && parts[2] > 0 && parts[3] > 0) {
+            minX = parts[0];
+            minY = parts[1];
+            vbW = parts[2];
+            vbH = parts[3];
+          }
+        } else {
+          const w = parseFloat(svgEl.getAttribute('width') || '0');
+          const h = parseFloat(svgEl.getAttribute('height') || '0');
+          if (w > 0) vbW = w;
+          if (h > 0) vbH = h;
+        }
+
+        const padX = vbW * paddingRatio;
+        const padY = vbH * paddingRatio;
+        const newVb = `${(minX - padX).toFixed(2)} ${(minY - padY).toFixed(2)} ${(vbW + padX * 2).toFixed(2)} ${(vbH + padY * 2).toFixed(2)}`;
+        svgEl.setAttribute('viewBox', newVb);
+        return new XMLSerializer().serializeToString(doc);
+      }
+    } catch {
+      // Fallback to regex below
+    }
+  }
+
+  // Regex fallback for SSR or fast string manipulation
+  const vbMatch = svgString.match(/\bviewBox\s*=\s*["']([^"']+)["']/i);
+  if (vbMatch) {
+    const parts = vbMatch[1].trim().split(/[\s,]+/).map(Number);
+    if (parts.length === 4 && parts[2] > 0 && parts[3] > 0) {
+      const [minX, minY, vbWidth, vbHeight] = parts;
+      const padX = vbWidth * paddingRatio;
+      const padY = vbHeight * paddingRatio;
+      const newVb = `${Number((minX - padX).toFixed(2))} ${Number((minY - padY).toFixed(2))} ${Number((vbWidth + padX * 2).toFixed(2))} ${Number((vbHeight + padY * 2).toFixed(2))}`;
+      return svgString.replace(vbMatch[0], `viewBox="${newVb}"`);
+    }
+  }
+
+  return svgString;
+}
+
+/**
  * Parses SVG string to extract its intrinsic dimensions and viewBox.
  * Prioritizes viewBox coordinate system to avoid downsampling physical units (e.g. mm/pt).
  */
@@ -344,13 +406,15 @@ export function detectSvgAnimations(svgString: string): {
  * Evaluates an SVG document at timestamp t:
  * - Computes and applies all SMIL transforms, opacities, and filter values directly to target DOM elements.
  * - Injects paused CSS animation offsets for CSS keyframes.
+ * - Expands viewBox by paddingRatio to provide clean whitespace margin around artwork.
  * - Strips SMIL animation tags so the browser renders a clean, static, high-fidelity vector frame.
  */
 export function evaluateSmilSvgString(
   svgString: string,
   targetTime: number,
   targetWidth: number,
-  targetHeight: number
+  targetHeight: number,
+  paddingRatio: number = 0
 ): string {
   if (typeof window === 'undefined' || typeof DOMParser === 'undefined') {
     return svgString;
@@ -367,10 +431,36 @@ export function evaluateSmilSvgString(
     }
 
     const existingViewBox = svgEl.getAttribute('viewBox');
-    if (!existingViewBox) {
-      const rawW = parseFloat(svgEl.getAttribute('width') || '0') || targetWidth;
-      const rawH = parseFloat(svgEl.getAttribute('height') || '0') || targetHeight;
-      svgEl.setAttribute('viewBox', `0 0 ${rawW} ${rawH}`);
+    let minX = 0;
+    let minY = 0;
+    let vbW = targetWidth;
+    let vbH = targetHeight;
+
+    if (existingViewBox) {
+      const parts = existingViewBox.trim().split(/[\s,]+/).map(Number);
+      if (parts.length === 4 && parts[2] > 0 && parts[3] > 0) {
+        minX = parts[0];
+        minY = parts[1];
+        vbW = parts[2];
+        vbH = parts[3];
+      }
+    } else {
+      const rawW = parseFloat(svgEl.getAttribute('width') || '0');
+      const rawH = parseFloat(svgEl.getAttribute('height') || '0');
+      if (rawW > 0) vbW = rawW;
+      if (rawH > 0) vbH = rawH;
+    }
+
+    // Apply extra margin / white space to viewBox if requested
+    if (paddingRatio > 0) {
+      const padX = vbW * paddingRatio;
+      const padY = vbH * paddingRatio;
+      svgEl.setAttribute(
+        'viewBox',
+        `${(minX - padX).toFixed(2)} ${(minY - padY).toFixed(2)} ${(vbW + padX * 2).toFixed(2)} ${(vbH + padY * 2).toFixed(2)}`
+      );
+    } else {
+      svgEl.setAttribute('viewBox', `${minX} ${minY} ${vbW} ${vbH}`);
     }
 
     svgEl.setAttribute('width', `${targetWidth}`);
@@ -514,6 +604,9 @@ export async function convertSvgToGif(
     maxColors = 128;
   }
 
+  // Padding / Extra Margin (Default: 0.10 for 10% whitespace margin around artwork)
+  const paddingRatio = options.padding !== undefined ? options.padding : 0.10;
+
   // Compute final dimensions
   let targetWidth = Math.round(dims.width * scale);
   let targetHeight = Math.round(dims.height * scale);
@@ -572,14 +665,14 @@ export async function convertSvgToGif(
       ctx.fillRect(0, 0, targetWidth, targetHeight);
     }
 
-    // 2. Prepare evaluated frame SVG
+    // 2. Prepare evaluated frame SVG with extra margin / padding
     let frameSvg: string;
     if (isSequence) {
-      frameSvg = evaluateSmilSvgString(svgInputs[f], 0, targetWidth, targetHeight);
+      frameSvg = evaluateSmilSvgString(svgInputs[f], 0, targetWidth, targetHeight, paddingRatio);
     } else if (isAnimated) {
-      frameSvg = evaluateSmilSvgString(firstSvg, currentTime, targetWidth, targetHeight);
+      frameSvg = evaluateSmilSvgString(firstSvg, currentTime, targetWidth, targetHeight, paddingRatio);
     } else {
-      frameSvg = evaluateSmilSvgString(firstSvg, 0, targetWidth, targetHeight);
+      frameSvg = evaluateSmilSvgString(firstSvg, 0, targetWidth, targetHeight, paddingRatio);
     }
 
     // 3. Render into canvas via browser native Image vector rasterization

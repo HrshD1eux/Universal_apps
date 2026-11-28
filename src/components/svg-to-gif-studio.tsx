@@ -7,13 +7,14 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { 
   FileImage, Upload, Download, Copy, Check, 
-  Sparkles, RefreshCw, Eye, ArrowLeft, Zap, Info, ShieldCheck
+  Sparkles, RefreshCw, Eye, ArrowLeft, Zap, Info, ShieldCheck, Maximize2
 } from 'lucide-react';
 import { notifyCompleted, notifyCopied, notifyDownloaded, notifyError } from '@/lib/notify';
 import { 
   parseSvgDimensions, 
   detectSvgAnimations, 
   convertSvgToGif, 
+  applySvgPadding,
   ConversionResult,
   QualityPreset
 } from '@/lib/svg-to-gif-engine';
@@ -24,7 +25,8 @@ export default function SvgToGifStudio() {
   const [fileList, setFileList] = useState<{ name: string; content: string }[]>([]);
   const [inputMode, setInputMode] = useState<'upload' | 'paste'>('upload');
   const [quality, setQuality] = useState<QualityPreset>('high'); // Default to Highest Possible Quality
-  const [bgType, setBgType] = useState<'transparent' | 'white' | 'dark' | 'custom'>('transparent');
+  const [padding, setPadding] = useState<number>(0.12); // Default to 12% Extra White Space / Margin
+  const [bgType, setBgType] = useState<'transparent' | 'white' | 'dark' | 'custom'>('white'); // Default to White
   const [customBgColor, setCustomBgColor] = useState<string>('#ffffff');
 
   // Conversion & Output State
@@ -43,6 +45,11 @@ export default function SvgToGifStudio() {
     return svgInput;
   }, [fileList, svgInput]);
 
+  // Active SVG with chosen padding applied for live preview
+  const displaySvg = useMemo(() => {
+    return applySvgPadding(activeSvg, padding);
+  }, [activeSvg, padding]);
+
   // Detected SVG dimensions & animations
   const svgInfo = useMemo(() => {
     return activeSvg ? parseSvgDimensions(activeSvg) : null;
@@ -59,10 +66,10 @@ export default function SvgToGifStudio() {
     return customBgColor;
   }, [bgType, customBgColor]);
 
-  // Reset conversion when SVG, background, or quality changes
+  // Reset conversion when SVG, background, quality, or padding changes
   useEffect(() => {
     setConversionResult(null);
-  }, [activeSvg, resolvedBgColor, quality]);
+  }, [activeSvg, resolvedBgColor, quality, padding]);
 
   // File Upload Handler (Single or Multi-frame sequence)
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -148,7 +155,8 @@ export default function SvgToGifStudio() {
         svgInputs,
         {
           quality,
-          backgroundColor: resolvedBgColor
+          backgroundColor: resolvedBgColor,
+          padding
         },
         (p) => {
           setProgressPercent(p.percent);
@@ -394,6 +402,65 @@ export default function SvgToGifStudio() {
                 </div>
               </div>
 
+              {/* Extra Margin / White Space Option */}
+              <div className="p-4 rounded-2xl bg-muted/30 border border-border space-y-3">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                    <Maximize2 className="w-3.5 h-3.5 text-purple-500" />
+                    White Space / Margin
+                  </label>
+                  <span className="text-[10px] font-mono text-purple-600 dark:text-purple-400 font-bold bg-purple-500/10 px-2 py-0.5 rounded-full">
+                    {padding === 0 ? 'Flush (0%)' : `${Math.round(padding * 100)}% Margin`}
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPadding(0)}
+                    className={`h-9 rounded-xl border text-xs font-semibold flex items-center justify-center transition-all ${
+                      padding === 0
+                        ? 'border-purple-500 bg-purple-500/10 text-purple-600 dark:text-purple-400 shadow-sm font-bold'
+                        : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    0% Flush
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPadding(0.06)}
+                    className={`h-9 rounded-xl border text-xs font-semibold flex items-center justify-center transition-all ${
+                      padding === 0.06
+                        ? 'border-purple-500 bg-purple-500/10 text-purple-600 dark:text-purple-400 shadow-sm font-bold'
+                        : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    6% Tight
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPadding(0.12)}
+                    className={`h-9 rounded-xl border text-xs font-semibold flex items-center justify-center transition-all ${
+                      padding === 0.12
+                        ? 'border-purple-500 bg-purple-500/10 text-purple-600 dark:text-purple-400 shadow-sm font-bold'
+                        : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    12% Normal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPadding(0.20)}
+                    className={`h-9 rounded-xl border text-xs font-semibold flex items-center justify-center transition-all ${
+                      padding === 0.20
+                        ? 'border-purple-500 bg-purple-500/10 text-purple-600 dark:text-purple-400 shadow-sm font-bold'
+                        : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    20% Wide
+                  </button>
+                </div>
+              </div>
+
               {/* Background Color Option */}
               <div className="p-4 rounded-2xl bg-muted/30 border border-border space-y-3">
                 <label className="text-xs font-bold text-foreground block">
@@ -539,10 +606,10 @@ export default function SvgToGifStudio() {
               >
                 {activeSvg ? (
                   <>
-                    {/* Live SVG container: always mounted so html2canvas can capture live DOM computed styles and foreignObjects */}
+                    {/* Live SVG container with dynamic margin */}
                     <div
                       ref={svgWrapperRef}
-                      dangerouslySetInnerHTML={{ __html: activeSvg }}
+                      dangerouslySetInnerHTML={{ __html: displaySvg }}
                       style={{
                         position: conversionResult && activeTab === 'gif' ? 'absolute' : 'relative',
                         opacity: conversionResult && activeTab === 'gif' ? 0 : 1,
